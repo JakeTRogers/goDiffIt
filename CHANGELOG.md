@@ -1,3 +1,11 @@
+## v2.0.4 (2026-12-11)
+
+### Fix
+
+- extract from the first capture group that took part in the match
+- keep IP addresses whole with --ignore-fqdn
+- match flag values in any case unless -c is passed
+
 ## v2.0.3 (2026-11-27)
 
 ### Refactor
