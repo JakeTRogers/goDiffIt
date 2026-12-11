@@ -31,6 +31,13 @@ If you're comparing CSV files, you can specify the delimiter with the --delimite
 ./godiffit --delimiter=";" fileA.csv fileB.csv
 ```
 
+Comparison is case-insensitive by default, and so is the text matched by `--delimiter`, `--extract`, `--trim-prefix` and `--trim-suffix`. Pass `--case-sensitive` (`-c`) to match exact case and keep the case of the output:
+
+```bash
+./godiffit --trim-prefix SRV- fileA.txt fileB.txt     # strips SRV-, srv- and Srv-
+./godiffit -c --trim-prefix SRV- fileA.txt fileB.txt  # strips only SRV-
+```
+
 The tool can also read from file descriptors:
 
 ```bash

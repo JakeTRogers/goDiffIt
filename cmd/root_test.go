@@ -2,6 +2,7 @@ package cmd
 
 import (
 	"bytes"
+	"errors"
 	"io"
 	"os"
 	"path/filepath"
@@ -1528,6 +1529,38 @@ func TestCLIExtractInvalidRegex(t *testing.T) {
 	}
 }
 
+func TestCLIExtractInvalidRegexQuotesOnlyUserPattern(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name string
+		args []string
+		want string
+	}{
+		{"case folding", []string{"--extract", "("}, "invalid extract regex: error parsing regexp: missing closing ): `(`"},
+		{"case folding with the user's own inline flag", []string{"--extract", "(?i)("}, "invalid extract regex: error parsing regexp: missing closing ): `(?i)(`"},
+		{"case sensitive", []string{"-c", "--extract", "("}, "invalid extract regex: error parsing regexp: missing closing ): `(`"},
+		{"case sensitive with the user's own inline flag", []string{"-c", "--extract", "(?i)("}, "invalid extract regex: error parsing regexp: missing closing ): `(?i)(`"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			fileA := writeTempFile(t, []string{"test"})
+			fileB := writeTempFile(t, []string{"test"})
+
+			err := runCLIExpectError(t, append(tt.args, fileA, fileB))
+			if err == nil {
+				t.Fatal("expected error for invalid regex, got nil")
+			}
+			if got := err.Error(); got != tt.want {
+				t.Errorf("error = %q, want %q", got, tt.want)
+			}
+		})
+	}
+}
+
 func TestCLITrimPatterns(t *testing.T) {
 	t.Parallel()
 
@@ -1542,6 +1575,93 @@ func TestCLITrimPatterns(t *testing.T) {
 	lines := strings.Split(strings.TrimSpace(output), "\n")
 	if len(lines) != 1 || lines[0] != "alpha" {
 		t.Errorf("expected single line 'alpha', got: %q", output)
+	}
+}
+
+// elementsFromCLI runs the CLI over a single input and returns the Elements its Lines yield.
+func elementsFromCLI(t *testing.T, lines []string, flags ...string) []string {
+	t.Helper()
+	args := append([]string{"--union", "--pipe"}, flags...)
+	output, err := runCLIWithArgs(t, append(args, writeTempFile(t, lines), writeTempFile(t, nil)))
+	if err != nil && !errors.Is(err, DiffFoundError{}) {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	// One Element per line; an Element may contain spaces
+	return strings.FieldsFunc(output, func(r rune) bool { return r == '\n' })
+}
+
+func TestCLICaseFoldingMatchesAnyCase(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		flag   string
+		values []string
+		lines  []string
+	}{
+		{"--trim-prefix", []string{"SRV-", "srv-", "Srv-"}, []string{"SRV-Web01", "srv-Web01", "Srv-Web01"}},
+		{"--trim-suffix", []string{"-PROD", "-prod", "-Prod"}, []string{"Web01-PROD", "Web01-prod", "Web01-Prod"}},
+		{"--delimiter", []string{"XY", "xy", "Xy"}, []string{"Web01XYfoo", "Web01xyfoo", "Web01Xyfoo"}},
+		{"--extract", []string{`HOST=(\w+)`, `host=(\w+)`, `Host=(\w+)`}, []string{"HOST=Web01", "host=Web01", "Host=Web01"}},
+	}
+
+	for _, tt := range tests {
+		for _, value := range tt.values {
+			for _, line := range tt.lines {
+				t.Run(tt.flag+" "+value+" on "+line, func(t *testing.T) {
+					t.Parallel()
+					assertStringSlice(t, elementsFromCLI(t, []string{line}, tt.flag, value), []string{"web01"})
+				})
+			}
+		}
+	}
+}
+
+func TestCLICaseFoldingCoversNonASCIILetters(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name  string
+		flag  string
+		value string
+		lines []string
+		want  []string
+	}{
+		{"prefix with final sigma", "--trim-prefix", "οδος-", []string{"ΟΔΟΣ-Web01"}, []string{"web01"}},
+		{"suffix with final sigma", "--trim-suffix", "-οδος", []string{"Web01-ΟΔΟΣ"}, []string{"web01"}},
+		{"delimiter with final sigma", "--delimiter", "ς", []string{"Web01Σfoo"}, []string{"web01"}},
+		{"extract with final sigma", "--extract", `οδος=(\w+)`, []string{"ΟΔΟΣ=Web01"}, []string{"web01"}},
+		{"extract from dotted capital I", "--extract", `i\w+`, []string{"İstanbul01"}, []string{"istanbul01"}},
+		{"dotless i stays a letter of its own", "--trim-prefix", "I", []string{"ısı", "Isı"}, []string{"sı", "ısı"}},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			assertStringSlice(t, elementsFromCLI(t, tt.lines, tt.flag, tt.value), tt.want)
+		})
+	}
+}
+
+func TestCLICaseSensitiveMatchesExactCase(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		flag  string
+		value string
+		lines []string
+		want  []string
+	}{
+		{"--trim-prefix", "SRV-", []string{"SRV-Web01", "srv-Web02"}, []string{"Web01", "srv-Web02"}},
+		{"--trim-suffix", "-PROD", []string{"Web01-PROD", "Web02-prod"}, []string{"Web01", "Web02-prod"}},
+		{"--delimiter", "X", []string{"Web01Xfoo", "Web02xfoo"}, []string{"Web01", "Web02xfoo"}},
+		{"--extract", `HOST=(\w+)`, []string{"HOST=Web01", "host=Web02"}, []string{"Web01"}},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.flag, func(t *testing.T) {
+			t.Parallel()
+			assertStringSlice(t, elementsFromCLI(t, tt.lines, "--case-sensitive", tt.flag, tt.value), tt.want)
+		})
 	}
 }
 
@@ -1590,5 +1710,29 @@ func TestCLIFormatCSV(t *testing.T) {
 	// Should have B-A entry for "delta"
 	if !strings.Contains(output, "B-A,delta") {
 		t.Errorf("expected 'B-A,delta' in CSV output, got: %q", output)
+	}
+}
+
+func TestCLIExtractKeepsRegexMeaning(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name    string
+		pattern string
+		lines   []string
+		want    []string
+	}{
+		{"negated class escape", `\D+`, []string{"HOST=Web01"}, []string{"host=web"}},
+		{"every alternative", `HOST=\w+|NAME=\w+`, []string{"host=Web01", "name=Web02"}, []string{"host=web01", "name=web02"}},
+		{"uppercase class", `[A-Z]+`, []string{"web01"}, []string{"web"}},
+		{"lowercase class", `[a-z]+`, []string{"WEB01"}, []string{"web"}},
+		{"inline flag matches the folded line", `(?-i)host=(\w+)`, []string{"HOST=Web01"}, []string{"web01"}},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			assertStringSlice(t, elementsFromCLI(t, tt.lines, "--extract", tt.pattern), tt.want)
+		})
 	}
 }
