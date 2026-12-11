@@ -38,6 +38,13 @@ Comparison is case-insensitive by default, and so is the text matched by `--deli
 ./godiffit -c --trim-prefix SRV- fileA.txt fileB.txt  # strips only SRV-
 ```
 
+To compare only part of each line, pass a regular expression to `--extract` (`-e`). It keeps the first capture group that took part in the match, or the full match if no group did. Lines that don't match are skipped:
+
+```bash
+./godiffit -e 'HOST=(\w+)|NAME=(\w+)' fileA.txt fileB.txt  # HOST=web01 and NAME=web02 yield web01 and web02
+./godiffit -e 'HOST=(\w+)|localhost' fileA.txt fileB.txt   # localhost has no group, so it yields localhost
+```
+
 If one list uses fully qualified host names and the other doesn't, pass `--ignore-fqdn` (`-f`) to keep only the part before the first dot, so `web01.example.com` matches `web01`. IP addresses are left whole, including any port or CIDR suffix: `10.0.0.1`, `10.0.0.1:22` and `10.0.0.1/32` stay distinct from one another.
 
 The tool can also read from file descriptors:

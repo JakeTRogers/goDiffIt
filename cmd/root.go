@@ -91,6 +91,25 @@ func isIPAddress(s string) bool {
 	return err == nil
 }
 
+// extractText returns the text of the first capture group that took part in re's
+// match on line, or the full match if none did. A group that captured empty text
+// still took part. ok is false if re does not match.
+func extractText(re *regexp.Regexp, line string) (text string, ok bool) {
+	// Start and end offsets in pairs: the full match, then each group. A group that
+	// took no part has offset -1; FindStringSubmatch would give "" for it, the same
+	// as for a group that captured empty text.
+	loc := re.FindStringSubmatchIndex(line)
+	if loc == nil {
+		return "", false
+	}
+	for i := 2; i < len(loc); i += 2 {
+		if loc[i] >= 0 {
+			return line[loc[i]:loc[i+1]], true
+		}
+	}
+	return line[loc[0]:loc[1]], true
+}
+
 // fileToSet reads the file at the given path and returns a set of normalized lines.
 // Lines are trimmed, reduced by cfg.extract or split by delimiter, and optionally
 // reduced to a host name's first label and trimmed of a prefix and a suffix.
@@ -131,19 +150,13 @@ func fileToSet(path string, cfg *config) (*hashset.Set[string], error) {
 		}
 		// Extract using regex if provided (takes precedence over delimiter)
 		if cfg.extract != nil {
-			matches := cfg.extract.FindStringSubmatch(line)
-			if len(matches) > 1 {
-				// Use first capture group
-				line = strings.TrimSpace(matches[1])
-			} else if len(matches) == 1 {
-				// No capture group, use full match
-				line = strings.TrimSpace(matches[0])
-			} else {
+			text, ok := extractText(cfg.extract, line)
+			if !ok {
 				// No match, skip this line
 				continue
 			}
-		}
-		if cfg.extract == nil && strings.Contains(line, cfg.delimiter) {
+			line = strings.TrimSpace(text)
+		} else if strings.Contains(line, cfg.delimiter) {
 			line = strings.TrimSpace(strings.Split(line, cfg.delimiter)[0])
 		}
 		if cfg.ignoreFQDN && !isIPAddress(line) {
@@ -543,7 +556,7 @@ comma by default, but any character can be specified via the --delimiter flag.`,
 	cmd.Flags().BoolVarP(&caseSensitive, "case-sensitive", "c", false, "preserve case during comparison (default: case-insensitive)")
 	cmd.Flags().BoolVar(&count, "count", false, "output only the count of results instead of the elements")
 	cmd.Flags().StringVarP(&delimiter, "delimiter", "d", ",", "delimiter for splitting lines (default: comma)")
-	cmd.Flags().StringVarP(&extract, "extract", "e", "", "extract values using regex pattern (use capture group for substring)")
+	cmd.Flags().StringVarP(&extract, "extract", "e", "", "extract values using regex pattern (keeps the first capture group that took part in the match, or else the full match)")
 	cmd.Flags().StringVar(&format, "format", "text", "output format: text, json, or csv")
 	cmd.Flags().BoolVarP(&ignoreFQDN, "ignore-fqdn", "f", false, "strip FQDN suffixes (keep only hostname before first dot); IP addresses are left whole")
 	cmd.Flags().StringVarP(&output, "output", "o", "", "write output to file instead of stdout")

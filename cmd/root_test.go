@@ -1745,6 +1745,53 @@ func TestCLIExtractKeepsRegexMeaning(t *testing.T) {
 	}
 }
 
+func TestCLIExtractUsesFirstGroupThatTookPart(t *testing.T) {
+	t.Parallel()
+
+	// With -c the Elements are want as written; without it they are lowercased.
+	tests := []struct {
+		name    string
+		pattern string
+		lines   []string
+		want    []string
+	}{
+		{"group in each alternative", `HOST=(\w+)|NAME=(\w+)`, []string{"HOST=Web01", "NAME=Web02"}, []string{"Web01", "Web02"}},
+		{"skipped optional first group", `(HOST=)?NAME=(\w+)`, []string{"NAME=Web02"}, []string{"Web02"}},
+		{"several groups took part", `(\w+)=(\w+)`, []string{"Host=Web01"}, []string{"Host"}},
+		{"alternative without a group", `HOST=(\w+)|Localhost`, []string{"HOST=Web01", "Localhost"}, []string{"Localhost", "Web01"}},
+		{"only group skipped", `HOST=(\w+)?`, []string{"HOST="}, []string{"HOST="}},
+		{"only group captured empty text", `HOST=(\w*)`, []string{"HOST="}, nil},
+		{"first group captured empty text", `HOST=(\w*);(\w+)`, []string{"HOST=;Web01"}, nil},
+		{"no match", `HOST=(\w+)|NAME=(\w+)`, []string{"PORT=22"}, nil},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			assertStringSlice(t, elementsFromCLI(t, tt.lines, "--case-sensitive", "--extract", tt.pattern), tt.want)
+
+			var folded []string
+			for _, element := range tt.want {
+				folded = append(folded, strings.ToLower(element))
+			}
+			assertStringSlice(t, elementsFromCLI(t, tt.lines, "--extract", tt.pattern), folded)
+		})
+	}
+}
+
+func TestCLIExtractReportsDifferenceFromLaterAlternative(t *testing.T) {
+	t.Parallel()
+
+	fileA := writeTempFile(t, []string{"HOST=web01", "NAME=web02"})
+	fileB := writeTempFile(t, nil)
+
+	output, err := runCLIWithArgs(t, []string{"--pipe", "--extract", `HOST=(\w+)|NAME=(\w+)`, fileA, fileB})
+	assertDiffFound(t, err)
+	if want := "web01\nweb02\n"; output != want {
+		t.Errorf("got output %q, want %q", output, want)
+	}
+}
+
 func TestCLIIgnoreFQDNReportsDifferingIPAddresses(t *testing.T) {
 	t.Parallel()
 
