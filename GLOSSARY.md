@@ -20,7 +20,7 @@ The reduction of a Line to an Element. A Line that normalizes to nothing contrib
 The Normalization rule that makes comparison case-insensitive, on by default. It covers the delimiter, prefix and suffix trimming, and extraction patterns too, so each matches its text in any case.
 
 **Hostname stripping**:
-The Normalization rule that reduces a fully qualified host name to its first label (`web01.example.com` becomes `web01`). An IP address is not a host name and stays whole.
+The Normalization rule that reduces a fully qualified host name to its first label (`web01.example.com` becomes `web01`). An IP address is not a host name and stays whole, along with any port or CIDR suffix.
 _Avoid_: FQDN stripping, domain stripping
 
 ### Comparison
