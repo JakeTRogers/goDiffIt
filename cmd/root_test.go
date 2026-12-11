@@ -126,6 +126,14 @@ func runCLIExpectError(t *testing.T, args []string) error {
 	return cmd.Execute()
 }
 
+// assertDiffFound checks that err reports a non-empty Result (exit 1).
+func assertDiffFound(t *testing.T, err error) {
+	t.Helper()
+	if !errors.Is(err, DiffFoundError{}) {
+		t.Errorf("got error %v, want DiffFoundError (exit 1)", err)
+	}
+}
+
 // makeSet creates a hashset from the given string values.
 func makeSet(values ...string) *hashset.Set[string] {
 	return hashset.New(values...)
@@ -1734,5 +1742,90 @@ func TestCLIExtractKeepsRegexMeaning(t *testing.T) {
 			t.Parallel()
 			assertStringSlice(t, elementsFromCLI(t, tt.lines, "--extract", tt.pattern), tt.want)
 		})
+	}
+}
+
+func TestCLIIgnoreFQDNReportsDifferingIPAddresses(t *testing.T) {
+	t.Parallel()
+
+	fileA := writeTempFile(t, []string{"10.0.0.1", "10.0.0.2", "web01.example.com"})
+	fileB := writeTempFile(t, []string{"10.9.9.9", "web01"})
+
+	output, err := runCLIWithArgs(t, []string{"--ignore-fqdn", fileA, fileB})
+	assertDiffFound(t, err)
+
+	want := "Difference of " + fileA + " - " + fileB + ":\n10.0.0.1\n10.0.0.2\n" +
+		"\nDifference of " + fileB + " - " + fileA + ":\n10.9.9.9\n"
+	if output != want {
+		t.Errorf("got output %q, want %q", output, want)
+	}
+}
+
+func TestCLIIgnoreFQDNKeepsIPAddressesWhole(t *testing.T) {
+	t.Parallel()
+
+	addresses := []string{
+		"10.0.0.1",
+		"::ffff:10.0.0.1",
+		"2001:db8::1",
+		"fe80::1%eth0.100",
+		"10.0.0.1:22",
+		"[::ffff:10.0.0.1]:22",
+		"[2001:db8::1]:22",
+		"10.0.0.0/24",
+		"::ffff:10.0.0.0/120",
+		"2001:db8::/32",
+	}
+
+	for _, address := range addresses {
+		t.Run(address, func(t *testing.T) {
+			t.Parallel()
+			assertStringSlice(t, elementsFromCLI(t, []string{address}, "--ignore-fqdn"), []string{address})
+		})
+	}
+}
+
+func TestCLIIgnoreFQDNSeparatesAddressesBySuffix(t *testing.T) {
+	t.Parallel()
+
+	got := elementsFromCLI(t, []string{"10.0.0.1", "10.0.0.1:22", "10.0.0.1/32"}, "--ignore-fqdn")
+	assertStringSlice(t, got, []string{"10.0.0.1", "10.0.0.1/32", "10.0.0.1:22"})
+}
+
+func TestCLIIgnoreFQDNKeepsAddressInFirstColumn(t *testing.T) {
+	t.Parallel()
+
+	assertStringSlice(t, elementsFromCLI(t, []string{"10.0.0.1,rack4"}, "--ignore-fqdn"), []string{"10.0.0.1"})
+}
+
+func TestCLIIgnoreFQDNStripsEverythingElse(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		line string
+		want string
+	}{
+		{"web01.example.com", "web01"},
+		{"web01.example.com:22", "web01"},
+		{"10.0.0.1.example.com", "10"},
+		{"10.0.0", "10"},
+		{"999.0.0.1", "999"},
+		{"fe80::1%eth0 web.example.com", "fe80::1%eth0 web"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.line, func(t *testing.T) {
+			t.Parallel()
+			assertStringSlice(t, elementsFromCLI(t, []string{tt.line}, "--ignore-fqdn"), []string{tt.want})
+		})
+	}
+}
+
+func TestCLIHelpSaysIgnoreFQDNKeepsIPAddresses(t *testing.T) {
+	t.Parallel()
+
+	usage := newRootCmd().Flags().Lookup("ignore-fqdn").Usage
+	if !strings.Contains(usage, "IP addresses") {
+		t.Errorf("--ignore-fqdn help %q does not mention IP addresses", usage)
 	}
 }

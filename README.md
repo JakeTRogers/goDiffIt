@@ -38,6 +38,8 @@ Comparison is case-insensitive by default, and so is the text matched by `--deli
 ./godiffit -c --trim-prefix SRV- fileA.txt fileB.txt  # strips only SRV-
 ```
 
+If one list uses fully qualified host names and the other doesn't, pass `--ignore-fqdn` (`-f`) to keep only the part before the first dot, so `web01.example.com` matches `web01`. IP addresses are left whole, including any port or CIDR suffix: `10.0.0.1`, `10.0.0.1:22` and `10.0.0.1/32` stay distinct from one another.
+
 The tool can also read from file descriptors:
 
 ```bash

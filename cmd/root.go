@@ -9,6 +9,7 @@ import (
 	"encoding/csv"
 	"encoding/json"
 	"fmt"
+	"net/netip"
 	"os"
 	"regexp"
 	"slices"
@@ -73,9 +74,27 @@ type DiffFoundError struct{}
 
 func (DiffFoundError) Error() string { return "differences found" }
 
+// isIPAddress reports whether s is, in full, an IP address, optionally followed by
+// a port ("address:port", or "[address]:port" for IPv6) or a CIDR prefix length.
+func isIPAddress(s string) bool {
+	// netip takes any text after "%" as an IPv6 zone, but no interface name has spaces
+	if strings.ContainsFunc(s, unicode.IsSpace) {
+		return false
+	}
+	if _, err := netip.ParseAddr(s); err == nil {
+		return true
+	}
+	if _, err := netip.ParseAddrPort(s); err == nil {
+		return true
+	}
+	_, err := netip.ParsePrefix(s)
+	return err == nil
+}
+
 // fileToSet reads the file at the given path and returns a set of normalized lines.
 // Lines are trimmed, reduced by cfg.extract or split by delimiter, and optionally
-// have FQDN suffixes, a prefix and a suffix stripped based on the provided config.
+// reduced to a host name's first label and trimmed of a prefix and a suffix.
+// Hostname stripping leaves IP addresses whole.
 // Unless cfg.caseSensitive is set, lines are lowercased and the delimiter, prefix
 // and suffix must be folded already, with cfg.extract compiled to ignore case.
 // If path is "-", it reads from stdin instead.
@@ -127,7 +146,7 @@ func fileToSet(path string, cfg *config) (*hashset.Set[string], error) {
 		if cfg.extract == nil && strings.Contains(line, cfg.delimiter) {
 			line = strings.TrimSpace(strings.Split(line, cfg.delimiter)[0])
 		}
-		if cfg.ignoreFQDN {
+		if cfg.ignoreFQDN && !isIPAddress(line) {
 			line = strings.TrimSpace(strings.Split(line, ".")[0])
 		}
 		if cfg.trimPrefix != "" {
@@ -405,7 +424,7 @@ It is case insensitive by default, but can be configured to be case sensitive wi
 also applies to the text matched by --delimiter, --extract, --trim-prefix and --trim-suffix.
 
 It can also be configured to ignore fully qualified domain names (FQDNs). This is useful when one dataset is fully
-qualified and another is not.
+qualified and another is not. IP addresses are left whole, along with any port or CIDR suffix.
 
 It can also be used to compare first column CSV files, or a CSV file and a text file. The delimiter for CSV files is
 comma by default, but any character can be specified via the --delimiter flag.`,
@@ -526,7 +545,7 @@ comma by default, but any character can be specified via the --delimiter flag.`,
 	cmd.Flags().StringVarP(&delimiter, "delimiter", "d", ",", "delimiter for splitting lines (default: comma)")
 	cmd.Flags().StringVarP(&extract, "extract", "e", "", "extract values using regex pattern (use capture group for substring)")
 	cmd.Flags().StringVar(&format, "format", "text", "output format: text, json, or csv")
-	cmd.Flags().BoolVarP(&ignoreFQDN, "ignore-fqdn", "f", false, "strip FQDN suffixes (keep only hostname before first dot)")
+	cmd.Flags().BoolVarP(&ignoreFQDN, "ignore-fqdn", "f", false, "strip FQDN suffixes (keep only hostname before first dot); IP addresses are left whole")
 	cmd.Flags().StringVarP(&output, "output", "o", "", "write output to file instead of stdout")
 	cmd.Flags().BoolVarP(&pipe, "pipe", "p", false, "suppress headers for piped output")
 	cmd.Flags().BoolVar(&stats, "stats", false, "show statistics about the file sets (size, overlap, unique elements)")
