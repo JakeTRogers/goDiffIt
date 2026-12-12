@@ -96,11 +96,9 @@ func runCLIWithArgs(t *testing.T, args []string) (string, error) {
 	cmd.SetArgs(argsWithOutput)
 
 	err := cmd.Execute()
-	if err != nil {
-		if _, ok := err.(DiffFoundError); !ok {
-			// Return the error for tests that expect errors
-			return "", err
-		}
+	if err != nil && !errors.Is(err, DiffFoundError{}) {
+		// Return the error for tests that expect errors
+		return "", err
 	}
 
 	// Read the output file
@@ -1401,10 +1399,8 @@ func TestCLIOutputFile(t *testing.T) {
 	cmd.SetArgs([]string{"--union", "--pipe", "--output", outPath, fileA, fileB})
 
 	err := cmd.Execute()
-	if err != nil {
-		if _, ok := err.(DiffFoundError); !ok {
-			t.Fatalf("unexpected error: %v", err)
-		}
+	if err != nil && !errors.Is(err, DiffFoundError{}) {
+		t.Fatalf("unexpected error: %v", err)
 	}
 
 	// Check file was created and contains expected content

@@ -8,6 +8,7 @@ import (
 	"bufio"
 	"encoding/csv"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/netip"
 	"os"
@@ -587,7 +588,7 @@ func Execute() {
 	if err == nil {
 		os.Exit(exitOK)
 	}
-	if _, ok := err.(DiffFoundError); ok {
+	if errors.Is(err, DiffFoundError{}) {
 		os.Exit(exitDiff)
 	}
 	// Print actual errors (SilenceErrors is true, so we do it manually)
