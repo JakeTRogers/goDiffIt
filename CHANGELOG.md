@@ -26,7 +26,7 @@
 
 ## v2.0.0 (2025-12-28)
 
-### Feat
+### Feature
 
 - implement exit codes and DiffFoundError for better process status handling
 - add JSON and CSV output formats for result sets with corresponding tests
