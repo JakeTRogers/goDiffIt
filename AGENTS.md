@@ -8,8 +8,6 @@ goDiffIt compares two files as **sets of lines**: line order and duplicates neve
 - **Every output change covers all three `--format` modes**: text, `json` (`printJSON`) and `csv` (`printCSV`), dispatched from `printSet`.
 - **Log through the package-level `log`** (`logger.GetLogger()`, zerolog): `log.Debug()` for tracing, `log.Err(err)` for errors handled without aborting, such as a failed close.
 - **Tests run in parallel** (`t.Parallel()`). Build on the helpers at the top of `cmd/root_test.go`: CLI tests go through `runCLIWithArgs` / `runCLIExpectError`, which build a fresh `newRootCmd()` per call; leave global Cobra state and `os.Args` untouched.
-- **Keep coverage at or above the minimum set in `scripts/test-coverage.sh`.** Pre-commit and CI both run that script and fail below it; fix a shortfall by adding tests.
-- **Pre-commit and CI run the same golangci-lint version.** Set it only in `.pre-commit-config.yaml`: `lint.yml` reads it from the `# frozen: vX.Y.Z` comment beside `rev`, so change the hash and the comment together.
 
 ## Agent skills
 
@@ -23,4 +21,4 @@ The five default labels, each named after its role. See `docs/agents/triage-labe
 
 ### Domain docs
 
-Single-context: `GLOSSARY.md` and `docs/adr/` at the repo root. See `docs/agents/domain.md`.
+Single-context. Read `GLOSSARY.md` before naming a concept in code, docs or output, and any ADR in `docs/adr/` on the area you're changing. See `docs/agents/domain.md`.
