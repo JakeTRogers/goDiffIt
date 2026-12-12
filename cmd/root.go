@@ -9,10 +9,12 @@ import (
 	"encoding/csv"
 	"encoding/json"
 	"fmt"
+	"net/netip"
 	"os"
 	"regexp"
 	"slices"
 	"strings"
+	"unicode"
 
 	"github.com/JakeTRogers/goDiffIt/logger"
 	"github.com/emirpasic/gods/v2/sets/hashset"
@@ -72,9 +74,48 @@ type DiffFoundError struct{}
 
 func (DiffFoundError) Error() string { return "differences found" }
 
+// isIPAddress reports whether s is, in full, an IP address, optionally followed by
+// a port ("address:port", or "[address]:port" for IPv6) or a CIDR prefix length.
+func isIPAddress(s string) bool {
+	// netip takes any text after "%" as an IPv6 zone, but no interface name has spaces
+	if strings.ContainsFunc(s, unicode.IsSpace) {
+		return false
+	}
+	if _, err := netip.ParseAddr(s); err == nil {
+		return true
+	}
+	if _, err := netip.ParseAddrPort(s); err == nil {
+		return true
+	}
+	_, err := netip.ParsePrefix(s)
+	return err == nil
+}
+
+// extractText returns the text of the first capture group that took part in re's
+// match on line, or the full match if none did. A group that captured empty text
+// still took part. ok is false if re does not match.
+func extractText(re *regexp.Regexp, line string) (text string, ok bool) {
+	// Start and end offsets in pairs: the full match, then each group. A group that
+	// took no part has offset -1; FindStringSubmatch would give "" for it, the same
+	// as for a group that captured empty text.
+	loc := re.FindStringSubmatchIndex(line)
+	if loc == nil {
+		return "", false
+	}
+	for i := 2; i < len(loc); i += 2 {
+		if loc[i] >= 0 {
+			return line[loc[i]:loc[i+1]], true
+		}
+	}
+	return line[loc[0]:loc[1]], true
+}
+
 // fileToSet reads the file at the given path and returns a set of normalized lines.
-// Lines are trimmed, optionally lowercased, split by delimiter, and optionally
-// have FQDN suffixes stripped based on the provided config.
+// Lines are trimmed, reduced by cfg.extract or split by delimiter, and optionally
+// reduced to a host name's first label and trimmed of a prefix and a suffix.
+// Hostname stripping leaves IP addresses whole.
+// Unless cfg.caseSensitive is set, lines are lowercased and the delimiter, prefix
+// and suffix must be folded already, with cfg.extract compiled to ignore case.
 // If path is "-", it reads from stdin instead.
 func fileToSet(path string, cfg *config) (*hashset.Set[string], error) {
 	var reader *bufio.Scanner
@@ -105,25 +146,20 @@ func fileToSet(path string, cfg *config) (*hashset.Set[string], error) {
 			continue
 		}
 		if !cfg.caseSensitive {
-			line = strings.ToLower(line)
+			line = foldCase(line)
 		}
 		// Extract using regex if provided (takes precedence over delimiter)
 		if cfg.extract != nil {
-			matches := cfg.extract.FindStringSubmatch(line)
-			if len(matches) > 1 {
-				// Use first capture group
-				line = strings.TrimSpace(matches[1])
-			} else if len(matches) == 1 {
-				// No capture group, use full match
-				line = strings.TrimSpace(matches[0])
-			} else {
+			text, ok := extractText(cfg.extract, line)
+			if !ok {
 				// No match, skip this line
 				continue
 			}
+			line = strings.TrimSpace(text)
 		} else if strings.Contains(line, cfg.delimiter) {
 			line = strings.TrimSpace(strings.Split(line, cfg.delimiter)[0])
 		}
-		if cfg.ignoreFQDN {
+		if cfg.ignoreFQDN && !isIPAddress(line) {
 			line = strings.TrimSpace(strings.Split(line, ".")[0])
 		}
 		if cfg.trimPrefix != "" {
@@ -140,6 +176,21 @@ func fileToSet(path string, cfg *config) (*hashset.Set[string], error) {
 		return nil, fmt.Errorf("failed to scan input: %w", err)
 	}
 	return set, nil
+}
+
+// foldCase lowercases s so that text differing only in case becomes equal. Unlike
+// strings.ToLower, it also unites lowercase variants of one letter, such as σ and ς.
+func foldCase(s string) string {
+	return strings.Map(func(r rune) rune {
+		r = unicode.ToLower(r)
+		// SimpleFold cycles through every case variant of r
+		for v := unicode.SimpleFold(r); v != r; v = unicode.SimpleFold(v) {
+			if unicode.IsUpper(v) {
+				return unicode.ToLower(v)
+			}
+		}
+		return r
+	}, s)
 }
 
 // hasDifferences returns true if the result sets contain any elements.
@@ -377,14 +428,16 @@ func newRootCmd() *cobra.Command {
 
 	cmd := &cobra.Command{
 		Use:     "goDiffIt [fileA] [fileB]",
-		Version: "v2.0.3",
+		Version: "v2.0.4",
 		Short:   "goDiffIt is a CLI tool for comparing files/lists.",
 		Long: `goDiffIt is a CLI tool for comparing files/lists and explaining their differences. It can perform set operations such as
 union, intersection, and difference. This is very helpful for comparing data from different sources, and spotting gaps.
 
-It is case insensitive by default, but can be configured to be case sensitive with the --case-sensitive flag. It can
-also be configured to ignore fully qualified domain names (FQDNs). This is useful when one dataset is fully qualified
-and another is not.
+It is case insensitive by default, but can be configured to be case sensitive with the --case-sensitive flag. This
+also applies to the text matched by --delimiter, --extract, --trim-prefix and --trim-suffix.
+
+It can also be configured to ignore fully qualified domain names (FQDNs). This is useful when one dataset is fully
+qualified and another is not. IP addresses are left whole, along with any port or CIDR suffix.
 
 It can also be used to compare first column CSV files, or a CSV file and a text file. The delimiter for CSV files is
 comma by default, but any character can be specified via the --delimiter flag.`,
@@ -416,9 +469,21 @@ comma by default, but any character can be specified via the --delimiter flag.`,
 				trimSuffix:    trimSuffix,
 			}
 
+			// Fold the flag values like the lines, so they match text in any case
+			if !caseSensitive {
+				cfg.delimiter = foldCase(delimiter)
+				cfg.trimPrefix = foldCase(trimPrefix)
+				cfg.trimSuffix = foldCase(trimSuffix)
+			}
+
 			// Compile extract regex if provided
 			if extract != "" {
+				// Compile it as typed first, so an error quotes only the user's pattern
 				re, err := regexp.Compile(extract)
+				if err == nil && !caseSensitive {
+					// Lowercasing the pattern instead would change its meaning (\D to \d)
+					re, err = regexp.Compile("(?i)" + extract)
+				}
 				if err != nil {
 					return fmt.Errorf("invalid extract regex: %w", err)
 				}
@@ -491,9 +556,9 @@ comma by default, but any character can be specified via the --delimiter flag.`,
 	cmd.Flags().BoolVarP(&caseSensitive, "case-sensitive", "c", false, "preserve case during comparison (default: case-insensitive)")
 	cmd.Flags().BoolVar(&count, "count", false, "output only the count of results instead of the elements")
 	cmd.Flags().StringVarP(&delimiter, "delimiter", "d", ",", "delimiter for splitting lines (default: comma)")
-	cmd.Flags().StringVarP(&extract, "extract", "e", "", "extract values using regex pattern (use capture group for substring)")
+	cmd.Flags().StringVarP(&extract, "extract", "e", "", "extract values using regex pattern (keeps the first capture group that took part in the match, or else the full match)")
 	cmd.Flags().StringVar(&format, "format", "text", "output format: text, json, or csv")
-	cmd.Flags().BoolVarP(&ignoreFQDN, "ignore-fqdn", "f", false, "strip FQDN suffixes (keep only hostname before first dot)")
+	cmd.Flags().BoolVarP(&ignoreFQDN, "ignore-fqdn", "f", false, "strip FQDN suffixes (keep only hostname before first dot); IP addresses are left whole")
 	cmd.Flags().StringVarP(&output, "output", "o", "", "write output to file instead of stdout")
 	cmd.Flags().BoolVarP(&pipe, "pipe", "p", false, "suppress headers for piped output")
 	cmd.Flags().BoolVar(&stats, "stats", false, "show statistics about the file sets (size, overlap, unique elements)")

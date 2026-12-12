@@ -2,6 +2,7 @@ package cmd
 
 import (
 	"bytes"
+	"errors"
 	"io"
 	"os"
 	"path/filepath"
@@ -123,6 +124,14 @@ func runCLIExpectError(t *testing.T, args []string) error {
 	cmd.SetArgs(args)
 
 	return cmd.Execute()
+}
+
+// assertDiffFound checks that err reports a non-empty Result (exit 1).
+func assertDiffFound(t *testing.T, err error) {
+	t.Helper()
+	if !errors.Is(err, DiffFoundError{}) {
+		t.Errorf("got error %v, want DiffFoundError (exit 1)", err)
+	}
 }
 
 // makeSet creates a hashset from the given string values.
@@ -1528,6 +1537,38 @@ func TestCLIExtractInvalidRegex(t *testing.T) {
 	}
 }
 
+func TestCLIExtractInvalidRegexQuotesOnlyUserPattern(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name string
+		args []string
+		want string
+	}{
+		{"case folding", []string{"--extract", "("}, "invalid extract regex: error parsing regexp: missing closing ): `(`"},
+		{"case folding with the user's own inline flag", []string{"--extract", "(?i)("}, "invalid extract regex: error parsing regexp: missing closing ): `(?i)(`"},
+		{"case sensitive", []string{"-c", "--extract", "("}, "invalid extract regex: error parsing regexp: missing closing ): `(`"},
+		{"case sensitive with the user's own inline flag", []string{"-c", "--extract", "(?i)("}, "invalid extract regex: error parsing regexp: missing closing ): `(?i)(`"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			fileA := writeTempFile(t, []string{"test"})
+			fileB := writeTempFile(t, []string{"test"})
+
+			err := runCLIExpectError(t, append(tt.args, fileA, fileB))
+			if err == nil {
+				t.Fatal("expected error for invalid regex, got nil")
+			}
+			if got := err.Error(); got != tt.want {
+				t.Errorf("error = %q, want %q", got, tt.want)
+			}
+		})
+	}
+}
+
 func TestCLITrimPatterns(t *testing.T) {
 	t.Parallel()
 
@@ -1542,6 +1583,93 @@ func TestCLITrimPatterns(t *testing.T) {
 	lines := strings.Split(strings.TrimSpace(output), "\n")
 	if len(lines) != 1 || lines[0] != "alpha" {
 		t.Errorf("expected single line 'alpha', got: %q", output)
+	}
+}
+
+// elementsFromCLI runs the CLI over a single input and returns the Elements its Lines yield.
+func elementsFromCLI(t *testing.T, lines []string, flags ...string) []string {
+	t.Helper()
+	args := append([]string{"--union", "--pipe"}, flags...)
+	output, err := runCLIWithArgs(t, append(args, writeTempFile(t, lines), writeTempFile(t, nil)))
+	if err != nil && !errors.Is(err, DiffFoundError{}) {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	// One Element per line; an Element may contain spaces
+	return strings.FieldsFunc(output, func(r rune) bool { return r == '\n' })
+}
+
+func TestCLICaseFoldingMatchesAnyCase(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		flag   string
+		values []string
+		lines  []string
+	}{
+		{"--trim-prefix", []string{"SRV-", "srv-", "Srv-"}, []string{"SRV-Web01", "srv-Web01", "Srv-Web01"}},
+		{"--trim-suffix", []string{"-PROD", "-prod", "-Prod"}, []string{"Web01-PROD", "Web01-prod", "Web01-Prod"}},
+		{"--delimiter", []string{"XY", "xy", "Xy"}, []string{"Web01XYfoo", "Web01xyfoo", "Web01Xyfoo"}},
+		{"--extract", []string{`HOST=(\w+)`, `host=(\w+)`, `Host=(\w+)`}, []string{"HOST=Web01", "host=Web01", "Host=Web01"}},
+	}
+
+	for _, tt := range tests {
+		for _, value := range tt.values {
+			for _, line := range tt.lines {
+				t.Run(tt.flag+" "+value+" on "+line, func(t *testing.T) {
+					t.Parallel()
+					assertStringSlice(t, elementsFromCLI(t, []string{line}, tt.flag, value), []string{"web01"})
+				})
+			}
+		}
+	}
+}
+
+func TestCLICaseFoldingCoversNonASCIILetters(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name  string
+		flag  string
+		value string
+		lines []string
+		want  []string
+	}{
+		{"prefix with final sigma", "--trim-prefix", "οδος-", []string{"ΟΔΟΣ-Web01"}, []string{"web01"}},
+		{"suffix with final sigma", "--trim-suffix", "-οδος", []string{"Web01-ΟΔΟΣ"}, []string{"web01"}},
+		{"delimiter with final sigma", "--delimiter", "ς", []string{"Web01Σfoo"}, []string{"web01"}},
+		{"extract with final sigma", "--extract", `οδος=(\w+)`, []string{"ΟΔΟΣ=Web01"}, []string{"web01"}},
+		{"extract from dotted capital I", "--extract", `i\w+`, []string{"İstanbul01"}, []string{"istanbul01"}},
+		{"dotless i stays a letter of its own", "--trim-prefix", "I", []string{"ısı", "Isı"}, []string{"sı", "ısı"}},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			assertStringSlice(t, elementsFromCLI(t, tt.lines, tt.flag, tt.value), tt.want)
+		})
+	}
+}
+
+func TestCLICaseSensitiveMatchesExactCase(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		flag  string
+		value string
+		lines []string
+		want  []string
+	}{
+		{"--trim-prefix", "SRV-", []string{"SRV-Web01", "srv-Web02"}, []string{"Web01", "srv-Web02"}},
+		{"--trim-suffix", "-PROD", []string{"Web01-PROD", "Web02-prod"}, []string{"Web01", "Web02-prod"}},
+		{"--delimiter", "X", []string{"Web01Xfoo", "Web02xfoo"}, []string{"Web01", "Web02xfoo"}},
+		{"--extract", `HOST=(\w+)`, []string{"HOST=Web01", "host=Web02"}, []string{"Web01"}},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.flag, func(t *testing.T) {
+			t.Parallel()
+			assertStringSlice(t, elementsFromCLI(t, tt.lines, "--case-sensitive", tt.flag, tt.value), tt.want)
+		})
 	}
 }
 
@@ -1590,5 +1718,161 @@ func TestCLIFormatCSV(t *testing.T) {
 	// Should have B-A entry for "delta"
 	if !strings.Contains(output, "B-A,delta") {
 		t.Errorf("expected 'B-A,delta' in CSV output, got: %q", output)
+	}
+}
+
+func TestCLIExtractKeepsRegexMeaning(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name    string
+		pattern string
+		lines   []string
+		want    []string
+	}{
+		{"negated class escape", `\D+`, []string{"HOST=Web01"}, []string{"host=web"}},
+		{"every alternative", `HOST=\w+|NAME=\w+`, []string{"host=Web01", "name=Web02"}, []string{"host=web01", "name=web02"}},
+		{"uppercase class", `[A-Z]+`, []string{"web01"}, []string{"web"}},
+		{"lowercase class", `[a-z]+`, []string{"WEB01"}, []string{"web"}},
+		{"inline flag matches the folded line", `(?-i)host=(\w+)`, []string{"HOST=Web01"}, []string{"web01"}},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			assertStringSlice(t, elementsFromCLI(t, tt.lines, "--extract", tt.pattern), tt.want)
+		})
+	}
+}
+
+func TestCLIExtractUsesFirstGroupThatTookPart(t *testing.T) {
+	t.Parallel()
+
+	// With -c the Elements are want as written; without it they are lowercased.
+	tests := []struct {
+		name    string
+		pattern string
+		lines   []string
+		want    []string
+	}{
+		{"group in each alternative", `HOST=(\w+)|NAME=(\w+)`, []string{"HOST=Web01", "NAME=Web02"}, []string{"Web01", "Web02"}},
+		{"skipped optional first group", `(HOST=)?NAME=(\w+)`, []string{"NAME=Web02"}, []string{"Web02"}},
+		{"several groups took part", `(\w+)=(\w+)`, []string{"Host=Web01"}, []string{"Host"}},
+		{"alternative without a group", `HOST=(\w+)|Localhost`, []string{"HOST=Web01", "Localhost"}, []string{"Localhost", "Web01"}},
+		{"only group skipped", `HOST=(\w+)?`, []string{"HOST="}, []string{"HOST="}},
+		{"only group captured empty text", `HOST=(\w*)`, []string{"HOST="}, nil},
+		{"first group captured empty text", `HOST=(\w*);(\w+)`, []string{"HOST=;Web01"}, nil},
+		{"no match", `HOST=(\w+)|NAME=(\w+)`, []string{"PORT=22"}, nil},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			assertStringSlice(t, elementsFromCLI(t, tt.lines, "--case-sensitive", "--extract", tt.pattern), tt.want)
+
+			var folded []string
+			for _, element := range tt.want {
+				folded = append(folded, strings.ToLower(element))
+			}
+			assertStringSlice(t, elementsFromCLI(t, tt.lines, "--extract", tt.pattern), folded)
+		})
+	}
+}
+
+func TestCLIExtractReportsDifferenceFromLaterAlternative(t *testing.T) {
+	t.Parallel()
+
+	fileA := writeTempFile(t, []string{"HOST=web01", "NAME=web02"})
+	fileB := writeTempFile(t, nil)
+
+	output, err := runCLIWithArgs(t, []string{"--pipe", "--extract", `HOST=(\w+)|NAME=(\w+)`, fileA, fileB})
+	assertDiffFound(t, err)
+	if want := "web01\nweb02\n"; output != want {
+		t.Errorf("got output %q, want %q", output, want)
+	}
+}
+
+func TestCLIIgnoreFQDNReportsDifferingIPAddresses(t *testing.T) {
+	t.Parallel()
+
+	fileA := writeTempFile(t, []string{"10.0.0.1", "10.0.0.2", "web01.example.com"})
+	fileB := writeTempFile(t, []string{"10.9.9.9", "web01"})
+
+	output, err := runCLIWithArgs(t, []string{"--ignore-fqdn", fileA, fileB})
+	assertDiffFound(t, err)
+
+	want := "Difference of " + fileA + " - " + fileB + ":\n10.0.0.1\n10.0.0.2\n" +
+		"\nDifference of " + fileB + " - " + fileA + ":\n10.9.9.9\n"
+	if output != want {
+		t.Errorf("got output %q, want %q", output, want)
+	}
+}
+
+func TestCLIIgnoreFQDNKeepsIPAddressesWhole(t *testing.T) {
+	t.Parallel()
+
+	addresses := []string{
+		"10.0.0.1",
+		"::ffff:10.0.0.1",
+		"2001:db8::1",
+		"fe80::1%eth0.100",
+		"10.0.0.1:22",
+		"[::ffff:10.0.0.1]:22",
+		"[2001:db8::1]:22",
+		"10.0.0.0/24",
+		"::ffff:10.0.0.0/120",
+		"2001:db8::/32",
+	}
+
+	for _, address := range addresses {
+		t.Run(address, func(t *testing.T) {
+			t.Parallel()
+			assertStringSlice(t, elementsFromCLI(t, []string{address}, "--ignore-fqdn"), []string{address})
+		})
+	}
+}
+
+func TestCLIIgnoreFQDNSeparatesAddressesBySuffix(t *testing.T) {
+	t.Parallel()
+
+	got := elementsFromCLI(t, []string{"10.0.0.1", "10.0.0.1:22", "10.0.0.1/32"}, "--ignore-fqdn")
+	assertStringSlice(t, got, []string{"10.0.0.1", "10.0.0.1/32", "10.0.0.1:22"})
+}
+
+func TestCLIIgnoreFQDNKeepsAddressInFirstColumn(t *testing.T) {
+	t.Parallel()
+
+	assertStringSlice(t, elementsFromCLI(t, []string{"10.0.0.1,rack4"}, "--ignore-fqdn"), []string{"10.0.0.1"})
+}
+
+func TestCLIIgnoreFQDNStripsEverythingElse(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		line string
+		want string
+	}{
+		{"web01.example.com", "web01"},
+		{"web01.example.com:22", "web01"},
+		{"10.0.0.1.example.com", "10"},
+		{"10.0.0", "10"},
+		{"999.0.0.1", "999"},
+		{"fe80::1%eth0 web.example.com", "fe80::1%eth0 web"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.line, func(t *testing.T) {
+			t.Parallel()
+			assertStringSlice(t, elementsFromCLI(t, []string{tt.line}, "--ignore-fqdn"), []string{tt.want})
+		})
+	}
+}
+
+func TestCLIHelpSaysIgnoreFQDNKeepsIPAddresses(t *testing.T) {
+	t.Parallel()
+
+	usage := newRootCmd().Flags().Lookup("ignore-fqdn").Usage
+	if !strings.Contains(usage, "IP addresses") {
+		t.Errorf("--ignore-fqdn help %q does not mention IP addresses", usage)
 	}
 }
