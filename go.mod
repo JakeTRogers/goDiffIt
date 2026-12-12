@@ -1,4 +1,4 @@
-module github.com/JakeTRogers/goDiffIt
+module github.com/JakeTRogers/goDiffIt/v2
 
 go 1.27
 

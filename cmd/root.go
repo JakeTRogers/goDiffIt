@@ -16,7 +16,7 @@ import (
 	"strings"
 	"unicode"
 
-	"github.com/JakeTRogers/goDiffIt/logger"
+	"github.com/JakeTRogers/goDiffIt/v2/logger"
 	"github.com/emirpasic/gods/v2/sets/hashset"
 	"github.com/spf13/cobra"
 )
