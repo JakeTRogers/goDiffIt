@@ -124,7 +124,7 @@ go tool cover -html=coverage.out
 
 This project uses [pre-commit](https://pre-commit.com/) hooks to ensure code quality. The hooks run:
 
-- **golangci-lint**: Comprehensive Go linting, including `gofmt` formatting
+- **golangci-lint**: Comprehensive Go linting, including `gofumpt` formatting
 - **go mod tidy**: Checks that `go.mod` and `go.sum` are tidy
 - **go test**: Runs all tests with race detection and requires the total coverage set in `scripts/test-coverage.sh`
 - **commitizen**: Enforces conventional commit messages
