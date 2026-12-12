@@ -1,3 +1,14 @@
+## v2.0.5 (2026-12-12)
+
+### Fix
+
+- add /v2 to the module path
+
+### Refactor
+
+- check for DiffFoundError with errors.Is
+- **agents**: drop the generic Go style file
+
 ## v2.0.4 (2026-12-11)
 
 ### Fix
