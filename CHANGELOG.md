@@ -1,3 +1,14 @@
+## v2.0.5 (2026-12-12)
+
+### Fix
+
+- add /v2 to the module path
+
+### Refactor
+
+- check for DiffFoundError with errors.Is
+- **agents**: drop the generic Go style file
+
 ## v2.0.4 (2026-12-11)
 
 ### Fix
@@ -26,7 +37,7 @@
 
 ## v2.0.0 (2025-12-28)
 
-### Feat
+### Feature
 
 - implement exit codes and DiffFoundError for better process status handling
 - add JSON and CSV output formats for result sets with corresponding tests

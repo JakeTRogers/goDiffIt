@@ -19,3 +19,9 @@
 
 # Go workspace file
 go.work
+
+# Application binary
+/goDiffIt
+
+# GoReleaser output
+dist/

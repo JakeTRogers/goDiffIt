@@ -113,7 +113,10 @@ go test ./... -v
 ### Coverage Report
 
 ```bash
-go test ./... -coverprofile=coverage.out
+# Run the tests with the race detector and fail if total coverage is below the minimum
+scripts/test-coverage.sh
+
+# Browse the coverage it recorded
 go tool cover -html=coverage.out
 ```
 
@@ -121,9 +124,9 @@ go tool cover -html=coverage.out
 
 This project uses [pre-commit](https://pre-commit.com/) hooks to ensure code quality. The hooks run:
 
-- **go test**: Runs all tests with race detection
-- **go test coverage**: Ensures cmd package maintains ≥85% coverage
-- **golangci-lint**: Comprehensive Go linting
+- **golangci-lint**: Comprehensive Go linting, including `gofumpt` formatting
+- **go mod tidy**: Checks that `go.mod` and `go.sum` are tidy
+- **go test**: Runs all tests with race detection and requires the total coverage set in `scripts/test-coverage.sh`
 - **commitizen**: Enforces conventional commit messages
 
 To install pre-commit hooks:
@@ -139,7 +142,7 @@ pre-commit install --hook-type pre-commit --hook-type commit-msg
 pre-commit run --all-files
 ```
 
-The hooks will automatically run before each commit. To skip hooks temporarily:
+The hooks will automatically run before each commit. CI runs the same linting, tidiness, test, and coverage checks on every pull request. To skip hooks temporarily:
 
 ```bash
 git commit --no-verify

@@ -2,7 +2,7 @@
 
 package main
 
-import "github.com/JakeTRogers/goDiffIt/cmd"
+import "github.com/JakeTRogers/goDiffIt/v2/cmd"
 
 func main() {
 	cmd.Execute()

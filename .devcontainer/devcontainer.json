@@ -7,12 +7,6 @@
         "ghcr.io/devcontainers/features/github-cli:1": {},
         "ghcr.io/devcontainers/features/copilot-cli:1": {}
     },
-    "runArgs": [
-        "--userns=keep-id"
-    ],
-    "securityOpt": [
-        "no-new-privileges=false"
-    ],
     "mounts": [
         "source=devcntr-${localWorkspaceFolderBasename}-home,target=/home/vscode,type=volume",
         "source=${localEnv:HOME}/.config/gh,target=/home/vscode/.config/gh,type=bind",
@@ -49,5 +43,11 @@
     "containerEnv": {
         "HOME": "/home/vscode"
     },
-    "remoteUser": "vscode"
+    "remoteUser": "vscode",
+    "runArgs": [
+        "--userns=keep-id"
+    ],
+    "securityOpt": [
+        "no-new-privileges=false"
+    ]
 }
